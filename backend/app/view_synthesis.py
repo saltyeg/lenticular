@@ -131,6 +131,78 @@ def _forward_warp_view(
     return _inpaint_holes(output_flat.reshape(source.shape), filled, clean_plate=clean_plate)
 
 
+def _translate_image(image: np.ndarray, dx: float, dy: float) -> np.ndarray:
+    matrix = np.array([[1.0, 0.0, dx], [0.0, 1.0, dy]], dtype=np.float32)
+    return cv2.warpAffine(
+        image,
+        matrix,
+        (image.shape[1], image.shape[0]),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=0,
+    )
+
+
+def _translate_alpha(alpha: np.ndarray, dx: float, dy: float) -> np.ndarray:
+    matrix = np.array([[1.0, 0.0, dx], [0.0, 1.0, dy]], dtype=np.float32)
+    return cv2.warpAffine(
+        alpha,
+        matrix,
+        (alpha.shape[1], alpha.shape[0]),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=0,
+    )
+
+
+def _render_rigid_layer_view(
+    source: np.ndarray,
+    clean_plate: np.ndarray,
+    geometry: np.ndarray,
+    view_position: float,
+    orientation: LensOrientation,
+    parallax_px: float,
+    convergence: float,
+    max_parallax_px: float,
+) -> np.ndarray:
+    parallax = _effective_parallax_px(parallax_px, max_parallax_px)
+    if parallax <= 0 or abs(view_position) < 1e-6:
+        return source.copy()
+
+    layer_count = 6
+    result = clean_plate.astype(np.float32)
+    depth_levels = np.linspace(0.0, 1.0, layer_count, dtype=np.float32)
+
+    # Composite far to near. Each band translates rigidly, which avoids local
+    # stretching even when the geometry estimate is imperfect.
+    for index, center in enumerate(depth_levels):
+        if index == 0:
+            mask = geometry <= (depth_levels[0] + depth_levels[1]) * 0.5
+        elif index == layer_count - 1:
+            mask = geometry > (depth_levels[-2] + depth_levels[-1]) * 0.5
+        else:
+            low = (depth_levels[index - 1] + center) * 0.5
+            high = (center + depth_levels[index + 1]) * 0.5
+            mask = (geometry > low) & (geometry <= high)
+
+        if not bool(mask.any()):
+            continue
+
+        alpha = mask.astype(np.float32)
+        alpha = cv2.GaussianBlur(alpha, (0, 0), sigmaX=1.2, sigmaY=1.2)
+        alpha = np.clip(alpha, 0.0, 1.0)
+
+        displacement = float(np.clip((center - convergence) * 2.0 * parallax * view_position, -parallax, parallax))
+        dx = displacement if orientation == LensOrientation.VERTICAL else 0.0
+        dy = displacement if orientation == LensOrientation.HORIZONTAL else 0.0
+
+        shifted_layer = _translate_image(source, dx, dy).astype(np.float32)
+        shifted_alpha = _translate_alpha(alpha, dx, dy)[..., None]
+        result = (shifted_layer * shifted_alpha) + (result * (1.0 - shifted_alpha))
+
+    return np.clip(result, 0, 255).astype(np.uint8)
+
+
 @dataclass
 class ReconstructionResult:
     backend: str
@@ -285,7 +357,7 @@ class ViewSynthesizer:
         progress_start: float,
         progress_end: float,
     ) -> list[Path]:
-        _report(progress, "Loading fallback geometry", progress_start, "Loading geometry and clean plate for layered inpaint rendering.")
+        _report(progress, "Loading fallback geometry", progress_start, "Loading geometry and clean plate for rigid layered rendering.")
         source = _load_rgb(source_path)
         clean = _load_rgb(clean_plate_path) if clean_plate_path.exists() else source
         with Image.open(geometry_path) as image:
@@ -297,16 +369,16 @@ class ViewSynthesizer:
         paths: list[Path] = []
         for index, position in enumerate(_view_positions(job.params.views)):
             pct = _lerp(progress_start, progress_end, index / max(1, job.params.views))
-            _report(progress, "Rendering fallback views", pct, f"Rendering view {index + 1} of {job.params.views}.")
-            view = _forward_warp_view(
+            _report(progress, "Rendering layered views", pct, f"Rendering rigid layer view {index + 1} of {job.params.views}.")
+            view = _render_rigid_layer_view(
                 source,
+                clean,
                 geometry,
                 position,
                 job.params.lensOrientation,
                 parallax_px,
                 job.params.convergence,
                 job.params.maxParallaxPx,
-                clean,
             )
             path = views_dir / f"view_{index:03d}.png"
             _save_rgb(view, path, job.params.dpi)

@@ -50,7 +50,7 @@ def test_full_pipeline_assets_and_dimensions(tmp_path, monkeypatch) -> None:
     assert job.assets.calibrationPdf is not None
     assert job.progressLabel == "Calibration ready"
     assert job.progress is not None and job.progress >= 99
-    assert any(event.label == "Rendering fallback views" for event in job.telemetry)
+    assert any(event.label == "Rendering layered views" for event in job.telemetry)
 
 
 def test_two_up_export_creates_second_depth_panel(tmp_path, monkeypatch) -> None:
