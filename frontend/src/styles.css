@@ -1,0 +1,399 @@
+:root {
+  color: #17201b;
+  background: #f4f6f3;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+input,
+a {
+  font: inherit;
+}
+
+.appShell {
+  min-height: 100vh;
+  padding: 20px;
+}
+
+.toolbar {
+  align-items: center;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  margin: 0 auto 18px;
+  max-width: 1440px;
+}
+
+.toolbar h1 {
+  font-size: 24px;
+  line-height: 1.1;
+  margin: 0;
+}
+
+.toolbar p {
+  color: #5c675f;
+  margin: 5px 0 0;
+}
+
+.toolbarActions {
+  display: flex;
+  gap: 10px;
+}
+
+.primaryButton,
+.secondaryButton,
+.downloadLink {
+  align-items: center;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 8px;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 14px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.primaryButton {
+  background: #12664f;
+  border: 1px solid #12664f;
+  color: #fff;
+}
+
+.secondaryButton,
+.downloadLink {
+  background: #fff;
+  border: 1px solid #cfd8d1;
+  color: #17201b;
+}
+
+.primaryButton:disabled,
+.secondaryButton:disabled,
+.downloadLink.disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.workbench {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(280px, 360px) 1fr;
+  margin: 0 auto;
+  max-width: 1440px;
+}
+
+.controlPanel {
+  background: #ffffff;
+  border: 1px solid #d9dfdc;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+
+.fileDrop {
+  align-items: center;
+  background: #eef4f1;
+  border: 1px dashed #93a49b;
+  border-radius: 8px;
+  cursor: pointer;
+  display: flex;
+  gap: 10px;
+  min-height: 54px;
+  overflow: hidden;
+  padding: 0 14px;
+}
+
+.fileDrop span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileDrop input {
+  display: none;
+}
+
+.controlGrid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field span,
+.segmented span,
+.checkRow {
+  color: #405149;
+  font-size: 12px;
+}
+
+.field input[type="number"] {
+  border: 1px solid #cfd8d1;
+  border-radius: 6px;
+  min-height: 36px;
+  padding: 0 8px;
+  width: 100%;
+}
+
+.sliderField input {
+  accent-color: #12664f;
+  width: 100%;
+}
+
+.segmented {
+  display: grid;
+  gap: 6px;
+}
+
+.segmented div {
+  display: grid;
+  gap: 6px;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+}
+
+.segmented button {
+  background: #f6f8f6;
+  border: 1px solid #cfd8d1;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  min-height: 34px;
+  padding: 0 8px;
+  text-transform: capitalize;
+}
+
+.segmented button.active {
+  background: #dcebe5;
+  border-color: #12664f;
+  color: #0c513e;
+}
+
+.checkRow {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
+.metrics {
+  background: #f6f8f6;
+  border: 1px solid #dbe2de;
+  border-radius: 8px;
+  color: #405149;
+  display: grid;
+  font-size: 12px;
+  gap: 4px;
+  padding: 10px;
+}
+
+.telemetryPanel {
+  background: #fbfcfb;
+  border: 1px solid #dbe2de;
+  border-radius: 8px;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+}
+
+.telemetryHeader {
+  align-items: center;
+  color: #17201b;
+  display: flex;
+  font-size: 13px;
+  font-weight: 650;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.progressTrack {
+  background: #e4ebe7;
+  border-radius: 999px;
+  height: 8px;
+  overflow: hidden;
+}
+
+.progressFill {
+  background: #12664f;
+  height: 100%;
+  min-width: 0;
+  transition: width 180ms ease;
+}
+
+.telemetryPanel p {
+  color: #405149;
+  font-size: 12px;
+  line-height: 1.35;
+  margin: 0;
+}
+
+.telemetryPanel ol {
+  border-top: 1px solid #edf0ee;
+  display: grid;
+  gap: 7px;
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 8px 0 0;
+}
+
+.telemetryPanel li {
+  display: grid;
+  gap: 2px;
+}
+
+.telemetryPanel li span {
+  color: #17201b;
+  font-size: 12px;
+}
+
+.telemetryPanel li small {
+  color: #5c675f;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.errorText {
+  color: #9f1d20;
+  font-size: 12px;
+  margin: 0;
+}
+
+.noteText {
+  color: #405149;
+  font-size: 12px;
+  line-height: 1.4;
+  margin: 0;
+}
+
+.previewArea {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.previewGrid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.previewPane {
+  background: #ffffff;
+  border: 1px solid #d9dfdc;
+  border-radius: 8px;
+  margin: 0;
+  min-height: 310px;
+  overflow: hidden;
+}
+
+.previewPane figcaption {
+  align-items: center;
+  border-bottom: 1px solid #edf0ee;
+  color: #405149;
+  display: flex;
+  font-size: 13px;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px;
+}
+
+.previewPane img,
+.emptyPreview {
+  aspect-ratio: 3 / 2;
+  display: block;
+  height: auto;
+  max-height: 420px;
+  object-fit: contain;
+  width: 100%;
+}
+
+.emptyPreview {
+  background:
+    linear-gradient(45deg, #eef1ef 25%, transparent 25%),
+    linear-gradient(-45deg, #eef1ef 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #eef1ef 75%),
+    linear-gradient(-45deg, transparent 75%, #eef1ef 75%);
+  background-color: #fafbfa;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  background-size: 20px 20px;
+}
+
+.viewScrubber {
+  background: #ffffff;
+  border: 1px solid #d9dfdc;
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.viewScrubber input {
+  accent-color: #12664f;
+  width: 100%;
+}
+
+.downloadBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.printNotice {
+  color: #5c675f;
+  font-size: 13px;
+  margin: 0;
+}
+
+@media (max-width: 980px) {
+  .toolbar,
+  .workbench {
+    grid-template-columns: 1fr;
+  }
+
+  .workbench {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .toolbarActions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .appShell {
+    padding: 12px;
+  }
+
+  .previewGrid,
+  .controlGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .segmented div {
+    grid-auto-flow: row;
+  }
+}
