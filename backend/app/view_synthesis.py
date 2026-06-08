@@ -1,18 +1,38 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
+import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 import cv2
 import numpy as np
+import yaml
 from PIL import Image
 
-from .config import SHARP_CHECKPOINT_URL, SHARP_DEVICE, SHARP_INTERNAL_RES, SHARP_RENDER_MAX_POINTS
+from .config import (
+    DEPTH_ANYTHING_DEVICE,
+    DEPTH_ANYTHING_MAX_SIDE,
+    DEPTH_ANYTHING_MODEL_ID,
+    SHARP_CHECKPOINT_URL,
+    SHARP_DEVICE,
+    SHARP_INTERNAL_RES,
+    SHARP_RENDER_MAX_POINTS,
+    THREE_D_PHOTO_LONGER_SIDE,
+    THREE_D_PHOTO_PYTHON,
+    THREE_D_PHOTO_RENDER_MAX_SIDE,
+    THREE_D_PHOTO_RENDER_SCALE,
+    THREE_D_PHOTO_REPO,
+    THREE_D_PHOTO_TIMEOUT_SEC,
+)
 from .models import JobManifest, LensOrientation, ViewBackend
 
 
 ProgressCallback = Callable[[str, float | None, str | None], None]
+_DEPTH_ANYTHING_CACHE: dict[str, object] = {}
 
 
 def normalize_geometry(values: np.ndarray, invert: bool = False) -> np.ndarray:
@@ -55,6 +75,68 @@ def _proxy_scene_geometry(image: np.ndarray, invert: bool) -> np.ndarray:
     geometry = (0.55 * y) + (0.30 * center_bias) + (0.15 * normalize_geometry(edges))
     geometry = cv2.GaussianBlur(geometry.astype(np.float32), (0, 0), sigmaX=1.3, sigmaY=1.3)
     return normalize_geometry(geometry, invert=invert)
+
+
+def _depth_device_name() -> str:
+    if DEPTH_ANYTHING_DEVICE != "auto":
+        return DEPTH_ANYTHING_DEVICE
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return "cuda"
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            return "mps"
+    except Exception:
+        pass
+    return "cpu"
+
+
+def _estimate_depth_anything_geometry(image: Image.Image, invert: bool, progress: ProgressCallback | None = None) -> np.ndarray:
+    import torch
+    import torch.nn.functional as F
+    from transformers import AutoImageProcessor, AutoModelForDepthEstimation
+
+    device_name = _depth_device_name()
+    cache_key = f"{DEPTH_ANYTHING_MODEL_ID}:{device_name}"
+    if cache_key not in _DEPTH_ANYTHING_CACHE:
+        _report(progress, "Loading Depth Anything", 9, f"Loading {DEPTH_ANYTHING_MODEL_ID} on {device_name}. First run may download model files.")
+        processor = AutoImageProcessor.from_pretrained(DEPTH_ANYTHING_MODEL_ID)
+        model = AutoModelForDepthEstimation.from_pretrained(DEPTH_ANYTHING_MODEL_ID)
+        model.to(torch.device(device_name))
+        model.eval()
+        _DEPTH_ANYTHING_CACHE[cache_key] = {"processor": processor, "model": model, "device": torch.device(device_name)}
+
+    cached = _DEPTH_ANYTHING_CACHE[cache_key]
+    processor = cached["processor"]  # type: ignore[index]
+    model = cached["model"]  # type: ignore[index]
+    device = cached["device"]  # type: ignore[index]
+
+    rgb = image.convert("RGB")
+    original_size = rgb.size
+    max_side = max(rgb.size)
+    if max_side > DEPTH_ANYTHING_MAX_SIDE:
+        scale = DEPTH_ANYTHING_MAX_SIDE / max_side
+        model_image = rgb.resize((round(rgb.width * scale), round(rgb.height * scale)), Image.Resampling.LANCZOS)
+    else:
+        model_image = rgb
+
+    _report(progress, "Estimating ML depth", 10, "Running Depth Anything to create the RGB-D input for 3D Photo Inpainting.")
+    inputs = processor(images=model_image, return_tensors="pt")
+    inputs = {key: value.to(device) for key, value in inputs.items()}
+    with torch.no_grad():
+        outputs = model(**inputs)
+        prediction = F.interpolate(
+            outputs.predicted_depth.unsqueeze(1),
+            size=(model_image.height, model_image.width),
+            mode="bicubic",
+            align_corners=False,
+        ).squeeze().detach().cpu().numpy()
+
+    geometry = normalize_geometry(prediction.astype(np.float32), invert=invert)
+    if model_image.size != original_size:
+        geometry = cv2.resize(geometry, original_size, interpolation=cv2.INTER_CUBIC)
+    return normalize_geometry(geometry, invert=False)
 
 
 def _clean_plate(image: np.ndarray, geometry: np.ndarray, enabled: bool) -> np.ndarray:
@@ -221,13 +303,33 @@ class ViewSynthesizer:
     ) -> ReconstructionResult:
         _report(progress, "Analyzing image", 8, "Estimating scene geometry for preview and fallback rendering.")
         source = _load_rgb(source_path)
-        geometry = _proxy_scene_geometry(source, invert=job.params.invertGeometry)
+        try:
+            with Image.open(source_path) as image:
+                geometry = _estimate_depth_anything_geometry(image, invert=job.params.invertGeometry, progress=progress)
+            geometry_message = "Depth Anything ML depth."
+        except Exception as exc:
+            geometry = _proxy_scene_geometry(source, invert=job.params.invertGeometry)
+            geometry_message = f"Fallback proxy geometry because Depth Anything failed: {exc}"
+            _report(progress, "Using fallback geometry", 11, geometry_message)
         _report(progress, "Inpainting hidden regions", 12, "Creating a clean plate for side-view disocclusions.")
         clean = _clean_plate(source, geometry, enabled=job.params.inpaintHiddenRegions)
         save_geometry_png(geometry, geometry_path, job.params.dpi)
         _save_rgb(clean, clean_plate_path, job.params.dpi)
 
         requested = job.params.viewBackend
+        if requested == ViewBackend.THREE_D_PHOTO_INPAINTING:
+            try:
+                self._predict_3d_photo_mesh(source_path, geometry, scene_path, progress=progress)
+                return ReconstructionResult(
+                    backend="3d_photo_inpainting_mesh",
+                    message=f"3D Photo Inpainting generated an inpainted layered mesh from {geometry_message} Print views rendered locally.",
+                )
+            except Exception as exc:
+                return ReconstructionResult(
+                    backend="layered_inpaint",
+                    message=f"3D Photo Inpainting unavailable; used rigid layered fallback. Reason: {exc}",
+                )
+
         if requested in {ViewBackend.SHARP_AUTO, ViewBackend.SHARP}:
             try:
                 self._predict_sharp_scene(source_path, scene_path, progress=progress)
@@ -265,6 +367,13 @@ class ViewSynthesizer:
         for path in views_dir.glob("view_*.png"):
             path.unlink()
 
+        if scene_path.exists() and job.reconstructionBackend == "3d_photo_inpainting_mesh":
+            try:
+                return self._render_3d_photo_mesh_views(job, scene_path, views_dir, parallax_px, progress, progress_start, progress_end)
+            except Exception as exc:
+                job.reconstructionMessage = f"3D Photo mesh renderer failed; used layered fallback. Reason: {exc}"
+                _report(progress, "Using fallback renderer", progress_start, job.reconstructionMessage)
+
         if scene_path.exists() and job.reconstructionBackend == "sharp_cpu_splat":
             try:
                 return self._render_sharp_point_views(job, scene_path, views_dir, parallax_px, progress, progress_start, progress_end)
@@ -273,6 +382,67 @@ class ViewSynthesizer:
                 _report(progress, "Using fallback renderer", progress_start, job.reconstructionMessage)
 
         return self._render_layered_views(job, source_path, geometry_path, clean_plate_path, views_dir, parallax_px, progress, progress_start, progress_end)
+
+    def _predict_3d_photo_mesh(self, source_path: Path, geometry: np.ndarray, scene_path: Path, progress: ProgressCallback | None = None) -> None:
+        repo = THREE_D_PHOTO_REPO
+        if not repo.exists():
+            raise RuntimeError(f"3D Photo Inpainting repo not found at {repo}.")
+
+        required_weights = [
+            repo / "checkpoints" / "edge-model.pth",
+            repo / "checkpoints" / "depth-model.pth",
+            repo / "checkpoints" / "color-model.pth",
+        ]
+        missing = [str(path.relative_to(repo)) for path in required_weights if not path.exists()]
+        if missing:
+            raise RuntimeError(
+                "Missing 3D Photo Inpainting model weights: "
+                + ", ".join(missing)
+                + ". Run backend/scripts/install_3d_photo_inpainting.sh."
+            )
+
+        work_dir = scene_path.parent / "3d_photo_worker"
+        image_dir = work_dir / "image"
+        depth_dir = work_dir / "depth"
+        mesh_dir = work_dir / "mesh"
+        video_dir = work_dir / "video"
+        for directory in [image_dir, depth_dir, mesh_dir, video_dir]:
+            directory.mkdir(parents=True, exist_ok=True)
+
+        worker_image = image_dir / "source.jpg"
+        with Image.open(source_path) as image:
+            image.convert("RGB").save(worker_image, quality=95)
+
+        depth_path = depth_dir / "source.npy"
+        np.save(depth_path, np.clip(geometry, 0.0, 1.0).astype(np.float32))
+
+        config_path = work_dir / "argument.yml"
+        config = _three_d_photo_config(repo, image_dir, depth_dir, mesh_dir, video_dir)
+        config_path.write_text(yaml.safe_dump(config, sort_keys=False))
+
+        python_bin = THREE_D_PHOTO_PYTHON or sys.executable
+        command = [
+            python_bin,
+            "-m",
+            "app.three_d_photo_worker",
+            "--repo",
+            str(repo),
+            "--config",
+            str(config_path),
+        ]
+        _report(progress, "Running 3D Photo Inpainting", 16, "Generating an inpainted layered mesh from the source image and estimated depth.")
+        output_tail = _run_worker_command(
+            command,
+            cwd=str(Path(__file__).resolve().parents[1]),
+            timeout=THREE_D_PHOTO_TIMEOUT_SEC,
+            progress=progress,
+        )
+
+        generated_mesh = mesh_dir / "source.ply"
+        if not generated_mesh.exists():
+            raise RuntimeError(f"3D Photo worker did not create {generated_mesh}. Last output: {' | '.join(output_tail[-8:])}")
+        shutil.copyfile(generated_mesh, scene_path)
+        _report(progress, "3D Photo mesh saved", 44, "Saved inpainted scene.ply for lenticular view rendering.")
 
     def _predict_sharp_scene(self, source_path: Path, scene_path: Path, progress: ProgressCallback | None = None) -> None:
         import torch
@@ -452,6 +622,67 @@ class ViewSynthesizer:
             paths.append(path)
         return paths
 
+    def _render_3d_photo_mesh_views(
+        self,
+        job: JobManifest,
+        scene_path: Path,
+        views_dir: Path,
+        parallax_px: float,
+        progress: ProgressCallback | None,
+        progress_start: float,
+        progress_end: float,
+    ) -> list[Path]:
+        views_dir.mkdir(exist_ok=True)
+        _report(progress, "Loading 3D Photo mesh", progress_start, "Reading inpainted mesh and preparing local view renderer.")
+        points, colors, source_width, source_height, h_fov, v_fov = _read_3d_photo_mesh(scene_path)
+        if len(points) == 0:
+            raise RuntimeError("3D Photo mesh contains no vertices.")
+
+        # 3D Photo's mesh is generated at a controlled internal resolution.
+        # Rendering it directly at print resolution turns sparse vertices into
+        # visible columns, but rendering only at mesh size looks soft in the
+        # browser preview. Render at a bounded multiple of mesh-native size;
+        # the interlacer still performs the final exact-size print upscale.
+        render_scale = max(1.0, THREE_D_PHOTO_RENDER_SCALE)
+        print_width = float(job.widthPx or source_width)
+        print_height = float(job.heightPx or source_height)
+        target_width = min(int(round(source_width * render_scale)), int(print_width), THREE_D_PHOTO_RENDER_MAX_SIDE)
+        target_height = min(int(round(source_height * (target_width / source_width))), int(print_height), THREE_D_PHOTO_RENDER_MAX_SIDE)
+        target_width = max(source_width, target_width)
+        target_height = max(source_height, target_height)
+        focal_x = (target_width * 0.5) / max(np.tan(h_fov * 0.5), 1e-6)
+        focal_y = (target_height * 0.5) / max(np.tan(v_fov * 0.5), 1e-6)
+        cx = target_width * 0.5
+        cy = target_height * 0.5
+        z = np.clip(points[:, 2].astype(np.float32), 1e-4, None)
+        median_z = float(np.median(z))
+        convergence_z = float(np.quantile(z, np.clip(job.params.convergence, 0.05, 0.95)))
+        parallax_scale = target_width / print_width
+        parallax = _effective_parallax_px(parallax_px, job.params.maxParallaxPx) * parallax_scale
+        baseline = 0.0 if focal_x == 0 else (parallax * median_z / focal_x)
+        radius = max(1, int(round(target_width / max(source_width, 1))))
+        paths: list[Path] = []
+
+        for index, position in enumerate(_view_positions(job.params.views)):
+            pct = _lerp(progress_start, progress_end, index / max(1, job.params.views))
+            _report(progress, "Rendering 3D Photo views", pct, f"Rendering mesh view {index + 1} of {job.params.views}.")
+            shift = baseline * position
+            if job.params.lensOrientation == LensOrientation.VERTICAL:
+                x_cam = points[:, 0] - shift
+                y_cam = points[:, 1]
+                u = (focal_x * x_cam / z) + cx + (focal_x * shift / convergence_z)
+                v = (focal_y * y_cam / z) + cy
+            else:
+                x_cam = points[:, 0]
+                y_cam = points[:, 1] - shift
+                u = (focal_x * x_cam / z) + cx
+                v = (focal_y * y_cam / z) + cy + (focal_y * shift / convergence_z)
+            view = _splat_points(u, v, z, colors, np.ones(len(points), dtype=np.float32), target_width, target_height, radius)
+            path = views_dir / f"view_{index:03d}.png"
+            _save_rgb(view, path, job.params.dpi)
+            paths.append(path)
+        return paths
+
 
 def _view_positions(view_count: int) -> list[float]:
     if view_count <= 1:
@@ -464,8 +695,128 @@ def _report(progress: ProgressCallback | None, label: str, value: float | None, 
         progress(label, value, detail)
 
 
+def _run_worker_command(
+    command: list[str],
+    cwd: str,
+    timeout: int,
+    progress: ProgressCallback | None,
+) -> list[str]:
+    started = time.monotonic()
+    output_tail: list[str] = []
+    process = subprocess.Popen(
+        command,
+        cwd=cwd,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        bufsize=1,
+    )
+
+    assert process.stdout is not None
+    try:
+        for raw_line in process.stdout:
+            line = raw_line.strip()
+            if not line:
+                continue
+            output_tail.append(line)
+            output_tail = output_tail[-40:]
+            lower = line.lower()
+            if "smoothing depth" in lower:
+                _report(progress, "3D Photo: smoothing depth", 22, "Refining the input depth before layered inpainting.")
+            elif "loading inpainting models" in lower:
+                _report(progress, "3D Photo: loading models", 28, "Loading edge, depth, and color inpainting networks.")
+            elif "writing inpainted mesh" in lower:
+                _report(progress, "3D Photo: inpainting mesh", 34, "Synthesizing hidden color/depth regions and writing the layered mesh.")
+            elif "mesh ready" in lower:
+                _report(progress, "3D Photo: mesh ready", 42, "The inpainted layered mesh was created successfully.")
+            else:
+                _report(progress, "3D Photo worker", None, line)
+
+            if time.monotonic() - started > timeout:
+                process.kill()
+                raise RuntimeError(f"3D Photo worker timed out after {timeout} seconds. Last output: {' | '.join(output_tail[-8:])}")
+
+        return_code = process.wait(timeout=5)
+    except Exception:
+        if process.poll() is None:
+            process.kill()
+        raise
+
+    if return_code != 0:
+        raise RuntimeError("3D Photo worker failed: " + " | ".join(output_tail[-8:]))
+    return output_tail
+
+
 def _lerp(start: float, end: float, fraction: float) -> float:
     return start + ((end - start) * max(0.0, min(1.0, fraction)))
+
+
+def _three_d_photo_config(repo: Path, image_dir: Path, depth_dir: Path, mesh_dir: Path, video_dir: Path) -> dict:
+    return {
+        "depth_edge_model_ckpt": str(repo / "checkpoints" / "edge-model.pth"),
+        "depth_feat_model_ckpt": str(repo / "checkpoints" / "depth-model.pth"),
+        "rgb_feat_model_ckpt": str(repo / "checkpoints" / "color-model.pth"),
+        "MiDaS_model_ckpt": str(repo / "MiDaS" / "model.pt"),
+        "use_boostmonodepth": False,
+        "fps": 1,
+        "num_frames": 3,
+        "x_shift_range": [0.0],
+        "y_shift_range": [0.0],
+        "z_shift_range": [0.0],
+        "traj_types": ["straight-line"],
+        "video_postfix": ["unused"],
+        "specific": "source",
+        "longer_side_len": THREE_D_PHOTO_LONGER_SIDE,
+        "src_folder": str(image_dir),
+        "depth_folder": str(depth_dir),
+        "mesh_folder": str(mesh_dir),
+        "video_folder": str(video_dir),
+        "load_ply": False,
+        "save_ply": True,
+        "inference_video": False,
+        "gpu_ids": "cpu",
+        "offscreen_rendering": False,
+        "img_format": ".jpg",
+        "depth_format": ".npy",
+        "require_midas": False,
+        "depth_threshold": 0.04,
+        "ext_edge_threshold": 0.002,
+        "sparse_iter": 3,
+        "filter_size": [7, 7, 5, 5, 5],
+        "sigma_s": 4.0,
+        "sigma_r": 0.5,
+        "redundant_number": 12,
+        "background_thickness": 50,
+        "context_thickness": 100,
+        "background_thickness_2": 50,
+        "context_thickness_2": 50,
+        "discount_factor": 1.0,
+        "log_depth": True,
+        "largest_size": 384,
+        "depth_edge_dilate": 8,
+        "depth_edge_dilate_2": 4,
+        "extrapolate_border": False,
+        "extrapolation_thickness": 40,
+        "repeat_inpaint_edge": True,
+        "crop_border": [0.03, 0.03, 0.05, 0.03],
+        "anti_flickering": False,
+    }
+
+
+def _read_3d_photo_mesh(path: Path) -> tuple[np.ndarray, np.ndarray, int, int, float, float]:
+    from plyfile import PlyData
+
+    ply = PlyData.read(path)
+    comments = {comment.split(" ", 1)[0]: comment.split(" ", 1)[1] for comment in ply.comments if " " in comment}
+    source_height = int(float(comments.get("H", "512")))
+    source_width = int(float(comments.get("W", "512")))
+    h_fov = float(comments.get("hFov", "0.8"))
+    v_fov = float(comments.get("vFov", "0.8"))
+
+    vertices = ply["vertex"]
+    points = np.stack([np.asarray(vertices[name], dtype=np.float32) for name in ("x", "y", "z")], axis=1)
+    colors = np.stack([np.asarray(vertices[name], dtype=np.float32) for name in ("red", "green", "blue")], axis=1)
+    return points, np.clip(colors, 0, 255).astype(np.uint8), source_width, source_height, h_fov, v_fov
 
 
 def _read_scene_size(ply, fallback: tuple[int, int]) -> tuple[int, int]:

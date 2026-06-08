@@ -5,7 +5,7 @@ Local proof-of-concept for turning one uploaded image into a calibrated lenticul
 Pipeline:
 
 ```text
-single image -> SHARP/local reconstruction -> synthesized views -> lenticular interlace -> exact-size PNG/PDF
+single image -> 3D Photo Inpainting mesh -> synthesized views -> lenticular interlace -> exact-size PNG/PDF
 ```
 
 Default demo settings:
@@ -15,8 +15,9 @@ Default demo settings:
 - 50.01 LPI
 - 24 views
 - vertical lenses
-- color output
+- grayscale output
 - one-up PDF
+- 13.3 px parallax capped at 24 px
 
 ## Local Setup
 
@@ -26,7 +27,7 @@ Backend:
 cd backend
 python3.11 -m venv .venv
 source .venv/bin/activate
-./scripts/install_sharp_mac.sh
+./scripts/install_3d_photo_inpainting.sh
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -47,12 +48,12 @@ The backend root at `http://localhost:8000` returns `404`; use `http://localhost
 The default renderer is:
 
 ```bash
-export LENTICULAR_VIEW_BACKEND=sharp_auto
+export LENTICULAR_VIEW_BACKEND=3d_photo_inpainting
 ```
 
-`sharp_auto` tries Apple SHARP first. When SHARP is installed, the backend predicts `scene.ply` and renders the numbered lenticular views with a local CPU point-splat renderer. This avoids Apple SHARP's CUDA-only video renderer while still using the SHARP reconstruction.
+`3d_photo_inpainting` runs the CVPR 2020 3D Photo Inpainting method as an external mesh worker. The app provides the uploaded image plus a depth proxy, the worker generates an inpainted layered mesh `scene.ply`, and the app renders the numbered lenticular views from that mesh before interlacing.
 
-If SHARP is not installed or fails locally, `sharp_auto` falls back to:
+If the worker is not installed, missing weights, or fails locally, the app falls back to:
 
 ```bash
 export LENTICULAR_VIEW_BACKEND=layered_inpaint
@@ -64,24 +65,26 @@ The fallback creates:
 - `clean_plate.png`: OpenCV-inpainted estimate of hidden regions.
 - `views/view_###.png`: deterministic view stack for interlacing.
 
-Strict SHARP mode is available:
+3D Photo worker setup:
 
 ```bash
-export LENTICULAR_VIEW_BACKEND=sharp
+cd backend
+source .venv/bin/activate
+./scripts/install_3d_photo_inpainting.sh
 ```
 
-In strict mode, jobs fail instead of falling back if SHARP is unavailable.
-
-Useful SHARP settings:
+Useful 3D Photo settings:
 
 ```bash
-export LENTICULAR_SHARP_DEVICE=auto
-export LENTICULAR_SHARP_INTERNAL_RES=1536
-export LENTICULAR_SHARP_RENDER_MAX_POINTS=900000
+export LENTICULAR_3D_PHOTO_REPO=/path/to/3d-photo-inpainting
+export LENTICULAR_3D_PHOTO_PYTHON=/path/to/python
+export LENTICULAR_3D_PHOTO_LONGER_SIDE=768
+export LENTICULAR_3D_PHOTO_RENDER_SCALE=2.0
+export LENTICULAR_3D_PHOTO_RENDER_MAX_SIDE=1800
+export LENTICULAR_3D_PHOTO_TIMEOUT_SEC=1200
 ```
 
-The first SHARP job downloads Apple's checkpoint from the official model URL.
-The public SHARP checkpoint expects `1536 x 1536` internal inference resolution; lower values can cause tensor shape errors inside the model.
+`LENTICULAR_3D_PHOTO_LONGER_SIDE` controls reconstruction resolution and has the biggest quality/runtime impact. `LENTICULAR_3D_PHOTO_RENDER_SCALE` controls how densely the generated mesh is rendered into preview/interlace views. The installer downloads only the three inpainting model weights needed for mesh generation: color, depth, and edge. The app does not use the upstream video renderer for print output.
 
 ## Print Notes
 
@@ -89,7 +92,7 @@ The public SHARP checkpoint expects `1536 x 1536` internal inference resolution;
 - Disable "fit to page" and printer scaling.
 - Use the generated calibration PDF first.
 - The screen previews are approximate; the PDF/PNG output is the print source of truth.
-- In two-up layout, the PDF renders two panels from the same source image using separate parallax values. The default test pair is `7px` and `12px`.
+- In two-up layout, the PDF renders two panels from the same source image using separate parallax values. The current defaults are `13.3px` and `12px`.
 - Parallax values are capped by `Max px`. For example, parallax `30` with `Max px` `24` produces about 24px maximum view displacement.
 
 ## Tests

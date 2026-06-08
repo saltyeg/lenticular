@@ -85,6 +85,7 @@ def test_interlace_reversed_horizontal(tmp_path, monkeypatch) -> None:
         views=2,
         lensOrientation=LensOrientation.HORIZONTAL,
         viewOrder=ViewOrder.REVERSED,
+        colorMode=ColorMode.COLOR,
     )
     job = JobManifest(id="test_job_h", params=params)
     update_geometry(job)

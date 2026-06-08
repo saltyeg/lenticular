@@ -8,8 +8,8 @@ node_modules/
 dist/
 build/
 data/jobs/
+backend/external/
 *.pyc
 *.egg-info/
 .env
 .env.local
-

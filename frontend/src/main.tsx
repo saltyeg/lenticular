@@ -9,7 +9,7 @@ type LensOrientation = "vertical" | "horizontal";
 type ColorMode = "color" | "grayscale";
 type LayoutMode = "one_up" | "two_up";
 type ViewOrder = "normal" | "reversed";
-type ViewBackend = "sharp_auto" | "sharp" | "layered_inpaint";
+type ViewBackend = "3d_photo_inpainting" | "layered_inpaint";
 
 type JobParams = {
   widthIn: number;
@@ -71,17 +71,17 @@ const defaultParams: JobParams = {
   lpi: 50.01,
   views: 24,
   lensOrientation: "vertical",
-  colorMode: "color",
+  colorMode: "grayscale",
   layout: "one_up",
-  viewBackend: "sharp_auto",
-  parallaxPx: 7,
+  viewBackend: "3d_photo_inpainting",
+  parallaxPx: 13.3,
   secondParallaxPx: 12,
   convergence: 0.5,
   maxParallaxPx: 24,
   phaseOffsetPx: 0,
   viewOrder: "normal",
   invertGeometry: false,
-  inpaintHiddenRegions: true,
+  inpaintHiddenRegions: false,
 };
 
 function assetUrl(path?: string | null): string | undefined {
@@ -203,7 +203,7 @@ function App() {
             <NumberField label="Max px" value={params.maxParallaxPx} step={1} onChange={(maxParallaxPx) => setParams({ ...params, maxParallaxPx })} />
           </div>
 
-          <Segmented label="Renderer" value={params.viewBackend} options={["sharp_auto", "sharp", "layered_inpaint"]} onChange={(viewBackend) => setParams({ ...params, viewBackend })} />
+          <Segmented label="Renderer" value={params.viewBackend} options={["3d_photo_inpainting", "layered_inpaint"]} onChange={(viewBackend) => setParams({ ...params, viewBackend })} />
 
           <SliderField label={params.layout === "two_up" ? "Parallax 1" : "Parallax"} min={0} max={50} step={0.1} value={params.parallaxPx} onChange={(parallaxPx) => setParams({ ...params, parallaxPx })} />
           {params.layout === "two_up" ? (
@@ -331,7 +331,7 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
       <div>
         {options.map((option) => (
           <button key={option} type="button" className={option === value ? "active" : ""} onClick={() => onChange(option)}>
-            {option.replace("_", " ")}
+            {option.replace(/_/g, " ")}
           </button>
         ))}
       </div>

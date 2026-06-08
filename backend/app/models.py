@@ -45,6 +45,7 @@ class ViewOrder(str, Enum):
 
 
 class ViewBackend(str, Enum):
+    THREE_D_PHOTO_INPAINTING = "3d_photo_inpainting"
     SHARP_AUTO = "sharp_auto"
     SHARP = "sharp"
     LAYERED_INPAINT = "layered_inpaint"
@@ -57,17 +58,17 @@ class JobParams(BaseModel):
     lpi: float = Field(default=50.01, gt=1, le=300)
     views: int = Field(default=24, ge=2, le=96)
     lensOrientation: LensOrientation = LensOrientation.VERTICAL
-    colorMode: ColorMode = ColorMode.COLOR
+    colorMode: ColorMode = ColorMode.GRAYSCALE
     layout: LayoutMode = LayoutMode.ONE_UP
-    viewBackend: ViewBackend = ViewBackend.SHARP_AUTO
-    parallaxPx: float = Field(default=7.0, ge=0, le=50)
+    viewBackend: ViewBackend = ViewBackend.THREE_D_PHOTO_INPAINTING
+    parallaxPx: float = Field(default=13.3, ge=0, le=50)
     secondParallaxPx: float = Field(default=12.0, ge=0, le=50)
     convergence: float = Field(default=0.5, ge=0, le=1)
     maxParallaxPx: float = Field(default=24.0, ge=0, le=400)
     phaseOffsetPx: float = Field(default=0.0)
     viewOrder: ViewOrder = ViewOrder.NORMAL
     invertGeometry: bool = False
-    inpaintHiddenRegions: bool = True
+    inpaintHiddenRegions: bool = False
 
     @field_validator("widthIn", "heightIn", "lpi", "parallaxPx", "secondParallaxPx", "convergence", "maxParallaxPx", "phaseOffsetPx")
     @classmethod
