@@ -5,8 +5,9 @@ from pathlib import Path
 from PIL import Image
 
 from app.models import JobManifest, JobParams, LayoutMode, ViewBackend
-from app.pipeline import _effective_parallax_px, export_calibration_pdf, export_pdf, generate_views, interlace, reconstruct_scene
+from app.pipeline import export_calibration_pdf, export_pdf, generate_views, interlace, reconstruct_scene
 from app.storage import job_dir, save_manifest, update_geometry
+from app.view_synthesis import parallax_fraction_to_px
 
 
 def _make_job(tmp_path: Path, monkeypatch) -> JobManifest:
@@ -56,8 +57,8 @@ def test_full_pipeline_assets_and_dimensions(tmp_path, monkeypatch) -> None:
 def test_two_up_export_creates_second_depth_panel(tmp_path, monkeypatch) -> None:
     job = _make_job(tmp_path, monkeypatch)
     job.params.layout = LayoutMode.TWO_UP
-    job.params.parallaxPx = 7
-    job.params.secondParallaxPx = 12
+    job.params.parallaxPct = 0.0025
+    job.params.secondParallaxPct = 0.0025
 
     job = reconstruct_scene(job)
     job = generate_views(job)
@@ -71,8 +72,7 @@ def test_two_up_export_creates_second_depth_panel(tmp_path, monkeypatch) -> None
     assert job.assets.interlacedSecond == f"/api/jobs/{job.id}/assets/interlaced_second.png"
 
 
-def test_depth_strength_is_direct_parallax_px_capped_by_max_px() -> None:
-    assert _effective_parallax_px(7, 24) == 7
-    assert _effective_parallax_px(12, 24) == 12
-    assert _effective_parallax_px(30, 24) == 24
-    assert _effective_parallax_px(7, 0) == 7
+def test_parallax_fraction_converts_to_print_width_pixels_and_optional_cap() -> None:
+    assert parallax_fraction_to_px(0.0025, 3600, 0) == 9
+    assert parallax_fraction_to_px(0.0025, 3600, 6) == 6
+    assert parallax_fraction_to_px(0.10, 3600, 300) == 300

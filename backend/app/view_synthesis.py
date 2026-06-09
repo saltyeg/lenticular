@@ -170,6 +170,10 @@ def _effective_parallax_px(parallax_px: float, max_parallax_px: float) -> float:
     return min(max(0.0, parallax_px), max_parallax_px)
 
 
+def parallax_fraction_to_px(parallax_fraction: float, width_px: int | None, max_parallax_px: float) -> float:
+    return _effective_parallax_px(max(0.0, parallax_fraction) * max(1, width_px or 1), max_parallax_px)
+
+
 def _forward_warp_view(
     source: np.ndarray,
     geometry: np.ndarray,

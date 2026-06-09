@@ -12,7 +12,7 @@ from reportlab.pdfgen import canvas
 from .models import ColorMode, JobManifest, JobStatus, LayoutMode, LensOrientation, ViewOrder
 from .print_math import axis_view_map, print_geometry
 from .storage import job_dir, save_manifest, update_geometry
-from .view_synthesis import _effective_parallax_px, view_synthesizer
+from .view_synthesis import parallax_fraction_to_px, view_synthesizer
 
 
 def source_path(job: JobManifest) -> Path:
@@ -82,14 +82,15 @@ def reconstruct_scene(job: JobManifest) -> JobManifest:
     return save_manifest(job)
 
 
-def _generate_views_to_dir(job: JobManifest, parallax_px: float, views_dir_name: str) -> list[str]:
+def _generate_views_to_dir(job: JobManifest, parallax_fraction: float, views_dir_name: str) -> list[str]:
     if not geometry_path(job).exists():
         job = reconstruct_scene(job)
     update_geometry(job)
     directory = job_dir(job.id)
     views_dir = directory / views_dir_name
     base_progress = 46 if views_dir_name == "views" else 70
-    _progress(job, "Rendering views", base_progress, f"Rendering {job.params.views} views into {views_dir_name}.")
+    parallax_px = parallax_fraction_to_px(parallax_fraction, job.widthPx, job.params.maxParallaxPx)
+    _progress(job, "Rendering views", base_progress, f"Rendering {job.params.views} views into {views_dir_name} with {parallax_px:.1f}px parallax.")
     paths = view_synthesizer.generate_views(
         job,
         source_path(job),
@@ -108,7 +109,7 @@ def _generate_views_to_dir(job: JobManifest, parallax_px: float, views_dir_name:
 
 
 def generate_views(job: JobManifest) -> JobManifest:
-    view_urls = _generate_views_to_dir(job, job.params.parallaxPx, "views")
+    view_urls = _generate_views_to_dir(job, job.params.parallaxPct, "views")
     job.status = JobStatus.VIEWS_READY
     job.assets.views = view_urls
     _progress(job, "Views ready", 68, f"Rendered {len(view_urls)} views.")
@@ -214,7 +215,7 @@ def export_pdf(job: JobManifest) -> JobManifest:
 
     if job.params.layout == LayoutMode.TWO_UP and len(positions) > 1:
         _progress(job, "Rendering second panel", 70, "Two-up layout needs a second view stack with the second parallax setting.")
-        _generate_views_to_dir(job, job.params.secondParallaxPx, "views_second")
+        _generate_views_to_dir(job, job.params.secondParallaxPct, "views_second")
         _progress(job, "Interlacing second panel", 79, "Creating the second interlaced panel.")
         _interlace_from_views(job, "views_second", interlaced_second_path(job))
         job.assets.interlacedSecond = f"/api/jobs/{job.id}/assets/interlaced_second.png"
@@ -225,15 +226,18 @@ def export_pdf(job: JobManifest) -> JobManifest:
         pdf.drawImage(reader, x, y, width=panel_width, height=panel_height, preserveAspectRatio=False, mask=None)
         _draw_trim_marks(pdf, x, y, panel_width, panel_height)
         if job.params.layout == LayoutMode.TWO_UP:
-            parallax = job.params.parallaxPx if index == 0 else job.params.secondParallaxPx
+            parallax = job.params.parallaxPct if index == 0 else job.params.secondParallaxPct
+            parallax_px = parallax_fraction_to_px(parallax, job.widthPx, job.params.maxParallaxPx)
             pdf.setFont("Helvetica", 6)
-            pdf.drawString(x, max(0.12 * inch, y - 0.13 * inch), f"parallax {parallax:g}px")
+            pdf.drawString(x, max(0.12 * inch, y - 0.13 * inch), f"parallax {parallax:.3f} ({parallax_px:.0f}px)")
 
     pdf.setFont("Helvetica", 8)
     pdf.drawString(0.35 * inch, 0.35 * inch, "Print at 100% scale. Disable fit-to-page. Final image is exact-size.")
-    depth_label = f"parallax {job.params.parallaxPx:g}px"
+    parallax_px = parallax_fraction_to_px(job.params.parallaxPct, job.widthPx, job.params.maxParallaxPx)
+    depth_label = f"parallax {job.params.parallaxPct:.3f} ({parallax_px:.0f}px)"
     if job.params.layout == LayoutMode.TWO_UP:
-        depth_label = f"parallax {job.params.parallaxPx:g}px / {job.params.secondParallaxPx:g}px"
+        second_parallax_px = parallax_fraction_to_px(job.params.secondParallaxPct, job.widthPx, job.params.maxParallaxPx)
+        depth_label = f"parallax {job.params.parallaxPct:.3f} ({parallax_px:.0f}px) / {job.params.secondParallaxPct:.3f} ({second_parallax_px:.0f}px)"
     pdf.drawString(0.35 * inch, 0.22 * inch, f"{job.params.widthIn:g}x{job.params.heightIn:g} in, {job.params.dpi} DPI, {job.params.lpi:g} LPI, pitch {job.pitchPx:.4f} px, {depth_label}")
     _draw_scale_ruler(pdf, page_width - 1.45 * inch, 0.28 * inch)
     pdf.save()

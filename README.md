@@ -12,12 +12,12 @@ Default demo settings:
 
 - 6 x 4 inches
 - 600 DPI
-- 50.01 LPI
-- 24 views
+- 50.00 LPI
+- 12 views, derived from `round(DPI / LPI)`
 - vertical lenses
-- grayscale output
+- color output
 - one-up PDF
-- 13.3 px parallax capped at 24 px
+- 9 px parallax at 6 x 4 inches / 600 DPI
 
 ## Local Setup
 
@@ -92,8 +92,8 @@ export LENTICULAR_3D_PHOTO_TIMEOUT_SEC=1200
 - Disable "fit to page" and printer scaling.
 - Use the generated calibration PDF first.
 - The screen previews are approximate; the PDF/PNG output is the print source of truth.
-- In two-up layout, the PDF renders two panels from the same source image using separate parallax values. The current defaults are `13.3px` and `12px`.
-- Parallax values are capped by `Max px`. For example, parallax `30` with `Max px` `24` produces about 24px maximum view displacement.
+- In two-up layout, the PDF renders two panels from the same source image using separate parallax values. The current defaults are 9 px for both panels.
+- The UI slider is shown in pixels and defaults to 9 px. Internally, parallax is stored as a width fraction; for example, 9 px on a 3600px-wide print is stored as `0.0025`. `Max px cap` can optionally clamp that value; `0` disables the cap.
 
 ## Tests
 

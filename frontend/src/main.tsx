@@ -21,8 +21,8 @@ type JobParams = {
   colorMode: ColorMode;
   layout: LayoutMode;
   viewBackend: ViewBackend;
-  parallaxPx: number;
-  secondParallaxPx: number;
+  parallaxPct: number;
+  secondParallaxPct: number;
   convergence: number;
   maxParallaxPx: number;
   phaseOffsetPx: number;
@@ -68,16 +68,16 @@ const defaultParams: JobParams = {
   widthIn: 6,
   heightIn: 4,
   dpi: 600,
-  lpi: 50.01,
-  views: 24,
+  lpi: 50,
+  views: 12,
   lensOrientation: "vertical",
-  colorMode: "grayscale",
+  colorMode: "color",
   layout: "one_up",
   viewBackend: "3d_photo_inpainting",
-  parallaxPx: 13.3,
-  secondParallaxPx: 12,
+  parallaxPct: 0.0025,
+  secondParallaxPct: 0.0025,
   convergence: 0.5,
-  maxParallaxPx: 24,
+  maxParallaxPx: 0,
   phaseOffsetPx: 0,
   viewOrder: "normal",
   invertGeometry: false,
@@ -87,6 +87,10 @@ const defaultParams: JobParams = {
 function assetUrl(path?: string | null): string | undefined {
   if (!path) return undefined;
   return `${API_BASE}${path}`;
+}
+
+function recommendedViews(dpi: number, lpi: number): number {
+  return Math.max(2, Math.round(dpi / Math.max(lpi, 1)));
 }
 
 function App() {
@@ -164,6 +168,9 @@ function App() {
   const pixelSummary = job?.widthPx && job.heightPx && job.pitchPx
     ? `${job.widthPx} x ${job.heightPx}px, ${job.pitchPx.toFixed(4)} px pitch`
     : `${Math.round(params.widthIn * params.dpi)} x ${Math.round(params.heightIn * params.dpi)}px`;
+  const printWidthPx = Math.max(1, Math.round(params.widthIn * params.dpi));
+  const parallaxPx = params.parallaxPct * printWidthPx;
+  const secondParallaxPx = params.secondParallaxPct * printWidthPx;
   const progressValue = typeof job?.progress === "number" ? Math.max(0, Math.min(100, job.progress)) : null;
   const recentTelemetry = (job?.telemetry ?? []).slice(-6).reverse();
 
@@ -197,17 +204,30 @@ function App() {
           <div className="controlGrid">
             <NumberField label="Width in" value={params.widthIn} step={0.1} onChange={(widthIn) => setParams({ ...params, widthIn })} />
             <NumberField label="Height in" value={params.heightIn} step={0.1} onChange={(heightIn) => setParams({ ...params, heightIn })} />
-            <NumberField label="DPI" value={params.dpi} step={100} onChange={(dpi) => setParams({ ...params, dpi: Math.round(dpi) })} />
-            <NumberField label="LPI" value={params.lpi} step={0.01} onChange={(lpi) => setParams({ ...params, lpi })} />
+            <NumberField
+              label="DPI"
+              value={params.dpi}
+              step={100}
+              onChange={(dpi) => {
+                const nextDpi = Math.round(dpi);
+                setParams({ ...params, dpi: nextDpi, views: recommendedViews(nextDpi, params.lpi) });
+              }}
+            />
+            <NumberField
+              label="LPI"
+              value={params.lpi}
+              step={0.01}
+              onChange={(lpi) => setParams({ ...params, lpi, views: recommendedViews(params.dpi, lpi) })}
+            />
             <NumberField label="Views" value={params.views} step={1} onChange={(views) => setParams({ ...params, views: Math.round(views) })} />
-            <NumberField label="Max px" value={params.maxParallaxPx} step={1} onChange={(maxParallaxPx) => setParams({ ...params, maxParallaxPx })} />
+            <NumberField label="Max px cap" value={params.maxParallaxPx} step={1} onChange={(maxParallaxPx) => setParams({ ...params, maxParallaxPx })} />
           </div>
 
           <Segmented label="Renderer" value={params.viewBackend} options={["3d_photo_inpainting", "layered_inpaint"]} onChange={(viewBackend) => setParams({ ...params, viewBackend })} />
 
-          <SliderField label={params.layout === "two_up" ? "Parallax 1" : "Parallax"} min={0} max={50} step={0.1} value={params.parallaxPx} onChange={(parallaxPx) => setParams({ ...params, parallaxPx })} />
+          <SliderField label={params.layout === "two_up" ? "Parallax 1 px" : "Parallax px"} min={0} max={36} step={1} value={parallaxPx} onChange={(nextParallaxPx) => setParams({ ...params, parallaxPct: nextParallaxPx / printWidthPx })} />
           {params.layout === "two_up" ? (
-            <SliderField label="Parallax 2" min={0} max={50} step={0.1} value={params.secondParallaxPx} onChange={(secondParallaxPx) => setParams({ ...params, secondParallaxPx })} />
+            <SliderField label="Parallax 2 px" min={0} max={36} step={1} value={secondParallaxPx} onChange={(nextSecondParallaxPx) => setParams({ ...params, secondParallaxPct: nextSecondParallaxPx / printWidthPx })} />
           ) : null}
           <SliderField label="Converge" min={0} max={1} step={0.01} value={params.convergence} onChange={(convergence) => setParams({ ...params, convergence })} />
           <SliderField label="Phase px" min={-24} max={24} step={0.1} value={params.phaseOffsetPx} onChange={(phaseOffsetPx) => setParams({ ...params, phaseOffsetPx })} />

@@ -6,7 +6,7 @@ import numpy as np
 
 from app.models import ColorMode, JobManifest, JobParams, LensOrientation, ViewOrder
 from app.pipeline import interlace
-from app.print_math import axis_view_map, print_geometry
+from app.print_math import axis_view_map, print_geometry, recommended_view_count
 from app.storage import job_dir, save_manifest, update_geometry
 from PIL import Image
 
@@ -21,6 +21,18 @@ def test_print_geometry_6x4_at_600_and_1200() -> None:
     assert at_1200.width_px == 7200
     assert at_1200.height_px == 4800
     assert math.isclose(at_1200.pitch_px, 23.99520095980804)
+
+
+def test_recommended_view_count_matches_lens_pitch() -> None:
+    assert recommended_view_count(600, 50) == 12
+    assert recommended_view_count(600, 60) == 10
+
+
+def test_job_params_default_views_follow_dpi_over_lpi() -> None:
+    params = JobParams.model_validate({"dpi": 600, "lpi": 60})
+    assert params.views == 10
+    assert params.parallaxPct == 0.0025
+    assert params.maxParallaxPx == 0
 
 
 def test_axis_view_map_uses_decimal_pitch_and_phase() -> None:

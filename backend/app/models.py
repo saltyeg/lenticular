@@ -5,7 +5,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from .print_math import recommended_view_count
 
 
 class JobStatus(str, Enum):
@@ -55,22 +57,43 @@ class JobParams(BaseModel):
     widthIn: float = Field(default=6.0, gt=0, le=24)
     heightIn: float = Field(default=4.0, gt=0, le=24)
     dpi: int = Field(default=600, ge=150, le=2400)
-    lpi: float = Field(default=50.01, gt=1, le=300)
-    views: int = Field(default=24, ge=2, le=96)
+    lpi: float = Field(default=50.0, gt=1, le=300)
+    views: int = Field(default=12, ge=2, le=96)
     lensOrientation: LensOrientation = LensOrientation.VERTICAL
-    colorMode: ColorMode = ColorMode.GRAYSCALE
+    colorMode: ColorMode = ColorMode.COLOR
     layout: LayoutMode = LayoutMode.ONE_UP
     viewBackend: ViewBackend = ViewBackend.THREE_D_PHOTO_INPAINTING
-    parallaxPx: float = Field(default=13.3, ge=0, le=50)
-    secondParallaxPx: float = Field(default=12.0, ge=0, le=50)
+    parallaxPct: float = Field(default=0.0025, ge=0, le=0.20)
+    secondParallaxPct: float = Field(default=0.0025, ge=0, le=0.20)
     convergence: float = Field(default=0.5, ge=0, le=1)
-    maxParallaxPx: float = Field(default=24.0, ge=0, le=400)
+    maxParallaxPx: float = Field(default=0.0, ge=0, le=400)
     phaseOffsetPx: float = Field(default=0.0)
     viewOrder: ViewOrder = ViewOrder.NORMAL
     invertGeometry: bool = False
     inpaintHiddenRegions: bool = False
 
-    @field_validator("widthIn", "heightIn", "lpi", "parallaxPx", "secondParallaxPx", "convergence", "maxParallaxPx", "phaseOffsetPx")
+    @model_validator(mode="before")
+    @classmethod
+    def fill_geometry_defaults(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+
+        values = dict(data)
+        dpi = int(values.get("dpi", 600))
+        lpi = float(values.get("lpi", 50.0))
+        width_px = float(values.get("widthIn", 6.0)) * dpi
+
+        if "views" not in values:
+            values["views"] = recommended_view_count(dpi, lpi)
+
+        if "parallaxPct" not in values and "parallaxPx" in values:
+            values["parallaxPct"] = float(values["parallaxPx"]) / max(width_px, 1.0)
+        if "secondParallaxPct" not in values and "secondParallaxPx" in values:
+            values["secondParallaxPct"] = float(values["secondParallaxPx"]) / max(width_px, 1.0)
+
+        return values
+
+    @field_validator("widthIn", "heightIn", "lpi", "parallaxPct", "secondParallaxPct", "convergence", "maxParallaxPx", "phaseOffsetPx")
     @classmethod
     def round_float(cls, value: float) -> float:
         return float(value)

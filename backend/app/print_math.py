@@ -20,6 +20,10 @@ def print_geometry(width_in: float, height_in: float, dpi: int, lpi: float) -> P
     )
 
 
+def recommended_view_count(dpi: float, lpi: float) -> int:
+    return max(2, round(dpi / lpi))
+
+
 def axis_view_map(axis_length: int, pitch_px: float, view_count: int, phase_offset_px: float = 0.0, reversed_order: bool = False) -> np.ndarray:
     axis = np.arange(axis_length, dtype=np.float64)
     fractional = np.mod((axis + phase_offset_px) / pitch_px, 1.0)
@@ -28,4 +32,3 @@ def axis_view_map(axis_length: int, pitch_px: float, view_count: int, phase_offs
     if reversed_order:
         view_map = (view_count - 1) - view_map
     return view_map
-
